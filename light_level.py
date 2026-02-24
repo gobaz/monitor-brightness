@@ -43,6 +43,9 @@ EXPOSURE_VALUE = 10000  # None = auto-detect on startup
 BRIGHTNESS_INTERVAL = 1.0  # seconds between monitor brightness updates
 BRIGHTNESS_THRESHOLD = 1   # minimum change in % to trigger monitor update
 ICON_SIZE = 22             # tray icon size in pixels
+BRIGHTNESS_GAMMA = 1.2    # power curve exponent for ambient-to-monitor mapping
+BRIGHTNESS_MIN = 5         # minimum monitor brightness %
+BRIGHTNESS_MAX = 100       # maximum monitor brightness %
 I2C_BUSES = [16, 17]      # I2C bus numbers for DDC monitors
 
 def make_kalman(q=0.1, r=10.0):
@@ -148,8 +151,9 @@ def set_monitors_brightness(val):
         return
     def _run():
         try:
-            v = max(0, min(100, int(round(val))))
-            print(f"{time.strftime('%H:%M:%S')}  setting brightness to {v}%")
+            mapped = 100 * (max(0, min(100, val)) / 100) ** BRIGHTNESS_GAMMA
+            v = max(BRIGHTNESS_MIN, min(BRIGHTNESS_MAX, int(round(mapped))))
+            print(f"{time.strftime('%H:%M:%S')}  ambient={val:.0f}%  monitor={v}%")
             for bus in I2C_BUSES:
                 ddc_set_brightness(bus, v)
             # # ddcutil (slow, ~2.7s per call):
