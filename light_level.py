@@ -133,6 +133,11 @@ def v4l2_get(ctrl):
     except (IndexError, ValueError):
         return None
 
+def compute_monitor_brightness(ambient):
+    """Map ambient % to monitor brightness % using gamma curve and min/max."""
+    mapped = 100 * (max(0, min(100, ambient)) / 100) ** BRIGHTNESS_GAMMA
+    return max(BRIGHTNESS_MIN, min(BRIGHTNESS_MAX, int(round(mapped))))
+
 _brightness_lock = threading.Lock()
 
 def ddc_set_brightness(bus, val):
@@ -151,8 +156,7 @@ def set_monitors_brightness(val):
         return
     def _run():
         try:
-            mapped = 100 * (max(0, min(100, val)) / 100) ** BRIGHTNESS_GAMMA
-            v = max(BRIGHTNESS_MIN, min(BRIGHTNESS_MAX, int(round(mapped))))
+            v = compute_monitor_brightness(val)
             print(f"{time.strftime('%H:%M:%S')}  ambient={val:.0f}%  monitor={v}%")
             for bus in I2C_BUSES:
                 ddc_set_brightness(bus, v)
@@ -183,6 +187,8 @@ def setup_camera():
 class LightIndicator:
     def __init__(self):
         self.running = True
+        self.gamma = BRIGHTNESS_GAMMA
+        self.last_ambient = None
         icon_dir, icon_name = render_gauge_icon(0)
         self.indicator = AppIndicator3.Indicator.new(
             "light-level",
@@ -193,23 +199,52 @@ class LightIndicator:
         self.indicator.set_status(AppIndicator3.IndicatorStatus.ACTIVE)
         self.indicator.set_label("...", "100%")
 
-        # Menu with just a Quit option
         menu = Gtk.Menu()
+
+        # Gamma submenu with 0.1–2.0 radio items
+        gamma_item = Gtk.MenuItem(label="Gamma")
+        gamma_sub = Gtk.Menu()
+        self.gamma_radios = []
+        group = []
+        for i in range(1, 21):
+            val = i * 0.2
+            radio = Gtk.RadioMenuItem.new_with_label(group, f"{val:.1f}")
+            group = radio.get_group()
+            if abs(val - self.gamma) < 0.05:
+                radio.set_active(True)
+            radio.connect("toggled", self._on_gamma_selected, val)
+            gamma_sub.append(radio)
+            self.gamma_radios.append(radio)
+        gamma_item.set_submenu(gamma_sub)
+        menu.append(gamma_item)
+
+        menu.append(Gtk.SeparatorMenuItem())
+
         item_quit = Gtk.MenuItem(label="Quit")
         item_quit.connect("activate", self.quit)
         menu.append(item_quit)
         menu.show_all()
         self.indicator.set_menu(menu)
 
-    def update(self, pct):
-        icon_dir, icon_name = render_gauge_icon(pct)
-        GLib.idle_add(self._apply_update, icon_dir, icon_name, pct)
+    def _on_gamma_selected(self, radio, val):
+        global BRIGHTNESS_GAMMA
+        if radio.get_active():
+            self.gamma = val
+            BRIGHTNESS_GAMMA = val
+            print(f"Gamma changed to {val:.1f}")
+            if self.last_ambient is not None:
+                set_monitors_brightness(self.last_ambient)
 
-    def _apply_update(self, icon_dir, icon_name, pct):
+    def update(self, pct):
+        mon = compute_monitor_brightness(pct)
+        icon_dir, icon_name = render_gauge_icon(pct)
+        GLib.idle_add(self._apply_update, icon_dir, icon_name, pct, mon)
+
+    def _apply_update(self, icon_dir, icon_name, pct, mon):
         self.indicator.set_icon_theme_path(icon_dir)
         self.indicator.set_icon_full(icon_name, f"{pct:.0f}%")
-        self.indicator.set_label(f"{pct:.0f}%", "100%")
-        self.indicator.set_title(f"Room light: {pct:.1f}%")
+        self.indicator.set_label(f"{pct:.0f}%\u2192{mon}%", "100%\u2192100%")
+        self.indicator.set_title(f"Ambient: {pct:.0f}%  Monitor: {mon}%")
 
     def quit(self, _):
         self.running = False
@@ -247,6 +282,7 @@ def capture_loop(indicator):
 
                 if start - last_brightness_update >= BRIGHTNESS_INTERVAL:
                     if last_brightness_val is None or abs(filtered - last_brightness_val) >= BRIGHTNESS_THRESHOLD:
+                        indicator.last_ambient = filtered
                         set_monitors_brightness(filtered)
                         last_brightness_val = filtered
                     last_brightness_update = start
