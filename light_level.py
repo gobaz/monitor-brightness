@@ -32,7 +32,7 @@ import gi
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("AppIndicator3", "0.1")
-from gi.repository import Gtk, AppIndicator3, GLib
+from gi.repository import Gtk, AppIndicator3, GLib  # noqa: E402
 
 # --- Config ---
 DEVICE = "/dev/video0"
@@ -201,7 +201,7 @@ class LightIndicator:
 
         menu = Gtk.Menu()
 
-        # Gamma submenu with 0.1–2.0 radio items
+        # Gamma submenu with 0.2–4.0 radio items
         gamma_item = Gtk.MenuItem(label="Gamma")
         gamma_sub = Gtk.Menu()
         self.gamma_radios = []

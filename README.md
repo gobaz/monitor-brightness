@@ -32,7 +32,7 @@ uv sync                          # install numpy + opencv-python
 ## Run
 
 ```bash
-uv run monitor-brightness
+uv run monb
 # or:
 uv run python light_level.py
 ```

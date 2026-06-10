@@ -11,7 +11,7 @@ dependencies = [
 ]
 
 [project.scripts]
-monitor-brightness = "light_level:main"
+monb = "light_level:main"
 
 [build-system]
 requires = ["hatchling"]
