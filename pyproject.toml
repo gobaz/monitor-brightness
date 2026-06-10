@@ -1,0 +1,29 @@
+[project]
+name = "monitor-brightness"
+version = "1.0.0"
+description = "Adjust multiple monitors' brightness by room light level using a webcam"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { file = "LICENSE" }
+dependencies = [
+    "numpy>=1.26",
+    "opencv-python>=4.6",
+]
+
+[project.scripts]
+monitor-brightness = "light_level:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+# Single-module application: ship just light_level.py.
+[tool.hatch.build.targets.wheel]
+only-include = ["light_level.py"]
+
+# PyGObject (gi), pycairo, and the AyatanaAppIndicator3 introspection typelibs
+# are provided by the host system, not PyPI. The project venv is created with
+# --system-site-packages (see README) so these resolve against the OS packages.
+# System requirements (Debian/Ubuntu package names):
+#   python3-gi, python3-gi-cairo, gir1.2-gtk-3.0,
+#   gir1.2-ayatanaappindicator3-0.1, v4l-utils, i2c-tools, brightnessctl
