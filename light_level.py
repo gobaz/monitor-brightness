@@ -21,6 +21,7 @@ os.environ["OPENCV_LOG_LEVEL"] = "ERROR"
 import cv2
 import numpy as np
 import cairo
+import glob
 import math
 import tempfile
 import time
@@ -31,8 +32,15 @@ import threading
 import gi
 
 gi.require_version("Gtk", "3.0")
-gi.require_version("AppIndicator3", "0.1")
-from gi.repository import Gtk, AppIndicator3, GLib  # noqa: E402
+try:
+    # Classic namespace (older Ubuntu / libappindicator3)
+    gi.require_version("AppIndicator3", "0.1")
+    from gi.repository import AppIndicator3
+except ValueError:
+    # Newer Ubuntu ships only the Ayatana fork, under a different namespace
+    gi.require_version("AyatanaAppIndicator3", "0.1")
+    from gi.repository import AyatanaAppIndicator3 as AppIndicator3
+from gi.repository import Gtk, GLib  # noqa: E402
 
 # --- Config ---
 DEVICE = "/dev/video0"
@@ -46,7 +54,8 @@ ICON_SIZE = 22             # tray icon size in pixels
 BRIGHTNESS_GAMMA = 1.2    # power curve exponent for ambient-to-monitor mapping
 BRIGHTNESS_MIN = 5         # minimum monitor brightness %
 BRIGHTNESS_MAX = 100       # maximum monitor brightness %
-I2C_BUSES = [16, 17]      # I2C bus numbers for DDC monitors
+I2C_SCAN_TIMEOUT = 1.0     # seconds to wait per bus when scanning for DDC monitors
+I2C_BUSES = []            # discovered at startup by discover_i2c_buses()
 
 def make_kalman(q=0.1, r=10.0):
     """Return a 1D Kalman filter function. q=process noise, r=measurement noise."""
@@ -113,6 +122,29 @@ def render_gauge_icon(pct, size=ICON_SIZE):
     surface.write_to_png(os.path.join(icon_dir, f"{name}.png"))
     return icon_dir, name
 
+def camera_available():
+    """Probe DEVICE without leaving it open, so machines with no webcam fall back to manual mode."""
+    cap = cv2.VideoCapture(DEVICE)
+    ok = cap.isOpened()
+    cap.release()
+    return ok
+
+def discover_i2c_buses():
+    """Scan /dev/i2c-* for a device ACKing at 0x37 (DDC/CI), so I2C_BUSES doesn't need per-machine editing."""
+    buses = []
+    for dev in sorted(glob.glob("/dev/i2c-*")):
+        n = dev.rsplit("-", 1)[-1]
+        try:
+            result = subprocess.run(
+                ["i2cdetect", "-y", n],
+                capture_output=True, text=True, timeout=I2C_SCAN_TIMEOUT
+            )
+        except (subprocess.TimeoutExpired, FileNotFoundError):
+            continue
+        if result.returncode == 0 and " 37 " in result.stdout:
+            buses.append(int(n))
+    return buses
+
 def v4l2_set(ctrl, value):
     result = subprocess.run(
         ["v4l2-ctl", "-d", DEVICE, "--set-ctrl", f"{ctrl}={value}"],
@@ -150,23 +182,40 @@ def ddc_set_brightness(bus, val):
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
     )
 
+def _apply_brightness(v):
+    """Write monitor brightness v (0-100, already mapped/clamped) to DDC monitors and the laptop panel."""
+    for bus in I2C_BUSES:
+        ddc_set_brightness(bus, v)
+    # # ddcutil (slow, ~2.7s per call):
+    # subprocess.run(["ddcutil", "--display", "1", "setvcp", "10", str(v)],
+    #                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # subprocess.run(["ddcutil", "--display", "2", "setvcp", "10", str(v)],
+    #                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(["sudo", "brightnessctl", "set", f"{v}%"],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
 def set_monitors_brightness(val):
-    """Set brightness on all monitors in a background thread. Skips if previous update still running."""
+    """Set brightness on all monitors from an ambient % in a background thread. Skips if previous update still running."""
     if not _brightness_lock.acquire(blocking=False):
         return
     def _run():
         try:
             v = compute_monitor_brightness(val)
             print(f"{time.strftime('%H:%M:%S')}  ambient={val:.0f}%  monitor={v}%")
-            for bus in I2C_BUSES:
-                ddc_set_brightness(bus, v)
-            # # ddcutil (slow, ~2.7s per call):
-            # subprocess.run(["ddcutil", "--display", "1", "setvcp", "10", str(v)],
-            #                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            # subprocess.run(["ddcutil", "--display", "2", "setvcp", "10", str(v)],
-            #                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            subprocess.run(["sudo", "brightnessctl", "set", f"{v}%"],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            _apply_brightness(v)
+        finally:
+            _brightness_lock.release()
+    threading.Thread(target=_run, daemon=True).start()
+
+def set_monitors_brightness_manual(pct):
+    """Set brightness on all monitors to an exact percent, bypassing the ambient gamma mapping."""
+    if not _brightness_lock.acquire(blocking=False):
+        return
+    def _run():
+        try:
+            v = max(0, min(100, int(round(pct))))
+            print(f"{time.strftime('%H:%M:%S')}  manual monitor={v}%")
+            _apply_brightness(v)
         finally:
             _brightness_lock.release()
     threading.Thread(target=_run, daemon=True).start()
@@ -201,6 +250,21 @@ class LightIndicator:
 
         menu = Gtk.Menu()
 
+        # Brightness submenu with 0-100% presets for manual control (always available,
+        # independent of whether a camera was detected)
+        brightness_item = Gtk.MenuItem(label="Brightness")
+        brightness_sub = Gtk.Menu()
+        group = []
+        for val in range(0, 101, 10):
+            radio = Gtk.RadioMenuItem.new_with_label(group, f"{val}%")
+            group = radio.get_group()
+            radio.connect("toggled", self._on_brightness_selected, val)
+            brightness_sub.append(radio)
+        brightness_item.set_submenu(brightness_sub)
+        menu.append(brightness_item)
+
+        menu.append(Gtk.SeparatorMenuItem())
+
         # Gamma submenu with 0.2–4.0 radio items
         gamma_item = Gtk.MenuItem(label="Gamma")
         gamma_sub = Gtk.Menu()
@@ -225,6 +289,12 @@ class LightIndicator:
         menu.append(item_quit)
         menu.show_all()
         self.indicator.set_menu(menu)
+
+    def _on_brightness_selected(self, radio, val):
+        if radio.get_active():
+            set_monitors_brightness_manual(val)
+            icon_dir, icon_name = render_gauge_icon(val)
+            self._apply_update(icon_dir, icon_name, val, val)
 
     def _on_gamma_selected(self, radio, val):
         global BRIGHTNESS_GAMMA
@@ -293,11 +363,21 @@ def capture_loop(indicator):
         cap.release()
 
 def main():
+    global I2C_BUSES
+    I2C_BUSES = discover_i2c_buses()
+    if I2C_BUSES:
+        print(f"DDC monitor(s) found on I2C bus: {I2C_BUSES}")
+    else:
+        print("Warning: no DDC monitor found on any I2C bus (0x37 not ACKed).", file=sys.stderr)
+
     indicator = LightIndicator()
 
-    # Run capture in background thread
-    t = threading.Thread(target=capture_loop, args=(indicator,), daemon=True)
-    t.start()
+    if camera_available():
+        # Run capture in background thread
+        t = threading.Thread(target=capture_loop, args=(indicator,), daemon=True)
+        t.start()
+    else:
+        print(f"No camera at {DEVICE} — manual brightness mode only.")
 
     def handle_sigint(_sig, _frame):
         Gtk.main_quit()

@@ -5,6 +5,12 @@ Adjust multiple monitors' brightness by room light level using a webcam.
 A small GTK tray indicator that reads ambient brightness from a webcam and
 drives external monitors (over DDC/CI) plus the laptop panel to match.
 
+The same checkout is meant to run on multiple machines unmodified: at startup
+it scans for a camera and for DDC-capable monitors and adapts automatically
+(see below). A "Brightness" tray menu is always available too, for setting
+monitors to an exact percent by hand — useful on its own if no webcam is
+attached yet, or as an override any time.
+
 ## Requirements
 
 This is a [uv](https://docs.astral.sh/uv/) project. uv manages `numpy` and
@@ -39,11 +45,17 @@ uv run python light_level.py
 
 ## Monitor (DDC) setup
 
-```bash
-# Load the kernel module if needed
-sudo modprobe i2c-dev
+No manual configuration needed — at every startup the app scans `/dev/i2c-*`
+for a device that ACKs at address `0x37` (DDC/CI) and uses whatever it finds.
+If your monitor doesn't show up, load the I2C kernel module first:
 
-# Scan for DDC devices (address 0x37)
+```bash
+sudo modprobe i2c-dev
+```
+
+You can run the same scan by hand to debug:
+
+```bash
 for bus in /dev/i2c-*; do
   n=${bus#/dev/i2c-}
   if i2cdetect -y "$n" 2>/dev/null | grep -q " 37 "; then
@@ -52,4 +64,10 @@ for bus in /dev/i2c-*; do
 done
 ```
 
-Set the discovered bus numbers in `I2C_BUSES` in `light_level.py`.
+## Camera setup
+
+Also automatic: at startup the app tries to open the camera at `DEVICE`
+(`/dev/video0` by default). If that fails — no webcam attached, wrong path —
+it logs a warning and runs in manual-only mode (tray "Brightness" menu)
+instead of the ambient auto-adjust pipeline. Edit `DEVICE` in
+`light_level.py` if your camera isn't at `/dev/video0`.
