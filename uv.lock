@@ -19,7 +19,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "numpy", specifier = ">=1.26" },
-    { name = "opencv-python", specifier = ">=4.6" },
+    { name = "opencv-python", specifier = ">=4.8" },
 ]
 
 [[package]]

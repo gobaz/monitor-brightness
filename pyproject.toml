@@ -7,7 +7,7 @@ requires-python = ">=3.10"
 license = { file = "LICENSE" }
 dependencies = [
     "numpy>=1.26",
-    "opencv-python>=4.6",
+    "opencv-python>=4.8",
 ]
 
 [project.scripts]

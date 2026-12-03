@@ -71,3 +71,23 @@ Also automatic: at startup the app tries to open the camera at `DEVICE`
 it logs a warning and runs in manual-only mode (tray "Brightness" menu)
 instead of the ambient auto-adjust pipeline. Edit `DEVICE` in
 `light_level.py` if your camera isn't at `/dev/video0`.
+## Face presence (keep screen awake)
+
+While a face is visible to the webcam, the app asks GNOME not to treat the
+session as idle (`org.gnome.SessionManager.Inhibit`, idle flag), so the screen
+won't dim, blank or lock while you read or watch something without touching
+the keyboard. Once no face has been seen for `FACE_ABSENT_SECONDS` (5 s), the
+block is released and GNOME's normal idle timeout takes over again.
+
+- Detector: OpenCV YuNet. The model (~230 KB) is downloaded on first run to
+  `~/.cache/monitor-brightness/`. If that fails, it falls back to a Haar cascade.
+- Toggle it from the tray menu: **Keep awake when face present**. A `●` in
+  the tray label shows that a face is detected.
+- Tune it with the `FACE_*` constants in `light_level.py`.
+
+Check that the block is active:
+
+```bash
+busctl --user call org.gnome.SessionManager /org/gnome/SessionManager \
+  org.gnome.SessionManager IsInhibited u 8     # -> b true while face present
+```

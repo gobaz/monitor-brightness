@@ -88,6 +88,19 @@ two threads, plus an always-available manual override:
    `tempfile.gettempdir()`; the filename alternates between two names each
    redraw because AppIndicator3 only reloads on a path change.
 
+6. **Face presence** (optional, tray toggle "Keep awake when face present"):
+   inside `capture_loop`, every `FACE_INTERVAL` s the same frame goes to
+   `load_face_detector()`'s `detect(frame)`. That function uses YuNet
+   (`cv2.FaceDetectorYN`; the model is downloaded once to `FACE_MODEL`) on a
+   downscaled, CLAHE-normalized frame, because exposure is locked for light
+   metering. It falls back to a Haar cascade. `PresenceTracker` debounces the
+   results (`FACE_PRESENT_HITS` hits to become present, `FACE_ABSENT_SECONDS`
+   without a face to become absent) and drives `IdleInhibitor`. That class
+   takes a GNOME SessionManager idle inhibit (flag 8) over D-Bus via `Gio`,
+   with `org.freedesktop.ScreenSaver` as a fallback. Every quit path
+   (`LightIndicator.quit`, SIGINT, the `capture_loop` `finally`) releases the
+   inhibitor.
+
 ### Cross-machine AppIndicator3 namespace
 
 Newer Ubuntu (confirmed: 24.04 "noble") ships only `libayatana-appindicator3`,
